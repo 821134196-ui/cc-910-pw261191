@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>动态合批在线推理服务 · 确定性假模型</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --panel: #182033;
+    --panel2: #1f2942;
+    --border: #2b3a5c;
+    --text: #dce4f5;
+    --muted: #8595b5;
+    --accent: #5aa2ff;
+    --green: #46d39a;
+    --amber: #f5b942;
+    --red: #ff6b6b;
+    --purple: #b18cff;
+    --cyan: #4fd6e0;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+  }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted);
+       text-transform: uppercase; letter-spacing: .08em; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+  .grid {
+    display: grid; gap: 14px;
+    grid-template-columns: 340px 1fr 360px;
+    align-items: start;
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; margin-bottom: 14px;
+  }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input, select {
+    width: 100%; padding: 8px 10px; border-radius: 7px;
+    background: var(--panel2); border: 1px solid var(--border);
+    color: var(--text); font-size: 13px;
+  }
+  input:focus, select:focus { outline: 1px solid var(--accent); }
+  .row { display: flex; gap: 8px; }
+  .row > div { flex: 1; }
+  button {
+    border: 1px solid var(--border); border-radius: 7px;
+    background: var(--panel2); color: var(--text);
+    padding: 8px 12px; font-size: 13px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #2456a8; border-color: #3a73cc; font-weight: 600; }
+  button.primary:hover { background: #2d67c4; }
+  button.danger { color: var(--red); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .btnrow { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .preset { font-size: 11px; color: var(--cyan); cursor: pointer;
+            text-decoration: underline dotted; }
+
+  /* 状态条 */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .stat { background: var(--panel2); border-radius: 8px; padding: 8px;
+          text-align: center; }
+  .stat .v { font-size: 18px; font-weight: 700; font-family: var(--mono); }
+  .stat .k { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  /* 资源池 */
+  .poolbar { display: flex; height: 26px; border-radius: 6px; overflow: hidden;
+             border: 1px solid var(--border); margin: 8px 0 6px; }
+  .poolseg { height: 100%; transition: width .25s ease; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px;
+            color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+              margin-right: 4px; }
+  .blocks { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 10px; }
+  .blk { width: 13px; height: 13px; border-radius: 3px;
+         background: var(--panel2); border: 1px solid var(--border); }
+
+  /* 队列 */
+  .queuelist { display: flex; flex-direction: column; gap: 8px; }
+  .empty { color: var(--muted); font-size: 12px; padding: 10px 0; }
+
+  /* 请求卡片 */
+  .req { background: var(--panel2); border: 1px solid var(--border);
+         border-radius: 9px; padding: 10px 12px; }
+  .req.urgent { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+  .req.missed { border-color: var(--red); }
+  .req.done { opacity: .72; }
+  .reqhead { display: flex; justify-content: space-between; align-items: center;
+             gap: 8px; margin-bottom: 6px; }
+  .rid { font-family: var(--mono); font-weight: 700; }
+  .badge { font-size: 10px; padding: 2px 7px; border-radius: 99px;
+           border: 1px solid var(--border); color: var(--muted);
+           text-transform: uppercase; letter-spacing: .05em; }
+  .badge.waiting { color: var(--amber); border-color: var(--amber); }
+  .badge.prefill { color: var(--purple); border-color: var(--purple); }
+  .badge.decode { color: var(--cyan); border-color: var(--cyan); }
+  .badge.finished { color: var(--green); border-color: var(--green); }
+  .badge.canceled { color: var(--red); border-color: var(--red); }
+  .badge.rejected { color: var(--red); border-color: var(--red); }
+  .meta { font-size: 11px; color: var(--muted); display: flex; gap: 12px;
+          flex-wrap: wrap; font-family: var(--mono); }
+  .meta b { color: var(--text); font-weight: 600; }
+  .ttft-ok { color: var(--green); }
+  .ttft-bad { color: var(--red); }
+  .tokens { margin-top: 7px; font-family: var(--mono); font-size: 12px;
+            line-height: 1.6; color: var(--text);
+            background: var(--bg); border-radius: 6px; padding: 7px 9px;
+            max-height: 92px; overflow-y: auto; word-break: break-word; }
+  .tok { display: inline-block; background: #243352; border-radius: 4px;
+         padding: 0 5px; margin: 1px 2px 1px 0; }
+  .tok .b { color: var(--muted); font-size: 10px; margin-left: 3px; }
+  .cancelbtn { padding: 3px 10px; font-size: 11px; }
+
+  /* batch 历史 */
+  .batch { display: flex; align-items: center; gap: 8px; font-size: 12px;
+           padding: 5px 0; border-bottom: 1px dashed var(--border);
+           font-family: var(--mono); }
+  .batch .bid { color: var(--purple); font-weight: 700; min-width: 46px; }
+  .batch .ms { color: var(--amber); min-width: 78px; }
+  .chips { display: flex; gap: 3px; flex-wrap: wrap; }
+  .chip { font-size: 10px; border-radius: 4px; padding: 1px 6px; }
+  .chip.pf { background: #3a2c57; color: #cbb4ff; }
+  .chip.dc { background: #173f46; color: #8fe9f0; }
+
+  /* 事件日志 */
+  #eventlog { height: 300px; overflow-y: auto; font-family: var(--mono);
+              font-size: 11px; line-height: 1.7; background: var(--bg);
+              border-radius: 7px; padding: 8px; }
+  .ev { display: flex; gap: 8px; }
+  .ev .t { color: var(--muted); flex: 0 0 86px; }
+  .ev .ty { flex: 0 0 118px; font-weight: 600; }
+  .ev .d { color: var(--text); word-break: break-word; }
+  .ty-batch { color: var(--purple); }
+  .ty-first_token, .ty-token { color: var(--cyan); }
+  .ty-request_canceled, .ty-canceled { color: var(--red); }
+  .ty-request_admitted, .ty-admitted, .ty-queued { color: var(--amber); }
+  .ty-request_finished, .ty-finished { color: var(--green); }
+  .ty-request_preempted, .ty-preempted { color: var(--purple); }
+  .ty-request_rejected, .ty-rejected { color: var(--red); }
+
+  .deadline-bar { height: 4px; border-radius: 2px; background: var(--border);
+                  margin-top: 6px; overflow: hidden; }
+  .deadline-fill { height: 100%; background: var(--green);
+                   transition: width .3s linear, background-color .3s; }
+  .pulse { animation: pulse 1s ease infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+</style>
+</head>
+<body>
+<h1>动态合批在线推理服务 <span style="color:var(--muted);font-weight:400;font-size:12px">
+  deterministic fake model · continuous batching · EDF scheduling</span></h1>
+<div class="sub">短 SLA 请求临近截止时间会被紧急调度/抢占；取消只归还该请求自己的 KV block；
+每个 batch 的实际成员与计算耗时实时可见。</div>
+
+<div class="grid">
+  <!-- ============ 左栏：控制 + 资源池 ============ -->
+  <div>
+    <div class="panel">
+      <h2>提交推理请求</h2>
+      <label>Prompt 长度（tokens）
+        <span class="preset" id="presetLong">用长 prompt(300)</span>
+      </label>
+      <input id="promptTokens" type="number" min="1" max="10000" value="64">
+      <div class="row">
+        <div><label>最大生成 token</label>
+          <input id="maxTokens" type="number" min="1" max="256" value="10"></div>
+        <div><label>SLA 首 token 预算 (ms)
+          <span class="preset" id="presetUrgent">紧急(150)</span></label>
+          <input id="slaMs" type="number" min="10" max="60000" value="600"></div>
+      </div>
+      <div class="btnrow">
+        <button class="primary" id="submitBtn">提交请求（SSE 流式）</button>
+        <button id="burstBtn">并发 5 个</button>
+      </div>
+      <div class="btnrow">
+        <button id="demoBtn">▶ 压测场景</button>
+        <button id="stopDemoBtn" disabled>■ 停止</button>
+        <button id="resetBtn" class="danger">Reset</button>
+      </div>
+      <div class="sub" style="margin:10px 0 0">
+        压测场景：先制造池压力（多个长请求占满 block），再插入短 SLA 紧急短请求，
+        观察抢占、TTFT 与分批变化。
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>KV Block 资源池</h2>
+      <div class="poolbar">
+        <div class="poolseg" id="poolUsed" style="background:var(--accent)"></div>
+        <div class="poolseg" id="poolFree" style="background:#2c3b58"></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--accent)"></i>已占用
+          <b id="usedBlocks">0</b> 块</span>
+        <span><i style="background:#2c3b58"></i>空闲
+          <b id="freeBlocks">0</b> 块</span>
+        <span>共 <b id="totalBlocks">0</b> 块 · 每块
+          <b id="blockSize">0</b> tokens</span>
+      </div>
+      <div class="blocks" id="blockGrid"></div>
+      <div class="legend" style="margin-top:8px" id="blockLegend"></div>
+    </div>
+  </div>
+
+  <!-- ============ 中栏：请求 + 队列 ============ -->
+  <div>
+    <div class="panel">
+      <h2>等待队列（EDF：截止时间越早越靠前）</h2>
+      <div class="queuelist" id="waitingList"><div class="empty">（空）</div></div>
+    </div>
+    <div class="panel">
+      <h2>运行中 / 已完成请求 <span style="text-transform:none;letter-spacing:0">
+        — token 上标的数字是它所属的 batch id</span></h2>
+      <div class="queuelist" id="reqList"><div class="empty">还没有请求</div></div>
+    </div>
+  </div>
+
+  <!-- ============ 右栏：指标 + batch + 事件 ============ -->
+  <div>
+    <div class="panel">
+      <h2>调度指标</h2>
+      <div class="stats">
+        <div class="stat"><div class="v" id="stTotal">0</div><div class="k">总请求</div></div>
+        <div class="stat"><div class="v" id="stDone">0</div><div class="k">完成</div></div>
+        <div class="stat"><div class="v" id="stCancel">0</div><div class="k">取消</div></div>
+        <div class="stat"><div class="v" id="stMiss">0</div><div class="k">SLA 超时</div></div>
+        <div class="stat"><div class="v" id="stBatch">0</div><div class="k">前向批次数</div></div>
+        <div class="stat"><div class="v" id="stPreempt">0</div><div class="k">抢占次数</div></div>
+        <div class="stat"><div class="v" id="stWait">0</div><div class="k">排队中</div></div>
+        <div class="stat"><div class="v" id="stRun">0</div><div class="k">运行中</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>实际分批记录（最近 15 个前向步）</h2>
+      <div id="batchHistory"><div class="empty">尚无批次</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>全局事件流（SSE /events）</h2>
+      <div id="eventlog"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ---------- 工具 ----------
+const $ = (id) => document.getElementById(id);
+const COLORS = ["#5aa2ff", "#46d39a", "#f5b942", "#b18cff", "#4fd6e0",
+                "#ff9e7d", "#f278b5", "#9be86b", "#e0d56b", "#7da7ff",
+                "#64e0c0", "#d6a06b", "#a0e8ff", "#ffc2e2", "#c9c2ff"];
+const colorOf = (rid) => COLORS[(rid - 1) % COLORS.length];
+
+async function postJSON(url, body) {
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  return resp.json();
+}
+
+// ---------- 请求卡片本地状态 ----------
+const requests = new Map(); // id -> {el, tokens:[{t,b}], ttft, ...}
+
+function ensureReqCard(rid, initial) {
+  if (requests.has(rid)) return requests.get(rid);
+  const el = document.createElement("div");
+  el.className = "req";
+  el.innerHTML = `
+    <div class="reqhead">
+      <span class="rid" style="color:${colorOf(rid)}">#${rid}</span>
+      <span style="display:flex;gap:6px;align-items:center">
+        <span class="badge waiting">waiting</span>
+        <button class="cancelbtn danger">取消</button>
+      </span>
+    </div>
+    <div class="meta"></div>
+    <div class="deadline-bar"><div class="deadline-fill" style="width:100%"></div></div>
+    <div class="tokens"></div>`;
+  el.querySelector(".cancelbtn").addEventListener("click", () => cancelReq(rid));
+  $("reqList").prepend(el);
+  const card = {el, tokens: [], ttft: null, slaMet: null, aborted: false};
+  requests.set(rid, card);
+  return card;
+}
+
+async function cancelReq(rid) {
+  try {
+    await postJSON(`/requests/${rid}/cancel`, {});
+    logEvent("ui_cancel", `请求 #${rid} 已请求取消`);
+  } catch (e) { logEvent("error", String(e)); }
+}
+
+function setBadge(card, phase) {
+  const b = card.el.querySelector(".badge");
+  b.className = "badge " + phase;
+  b.textContent = phase;
+}
+
+function renderTokens(card) {
+  const box = card.el.querySelector(".tokens");
+  box.innerHTML = card.tokens.map(
+    (x) => `<span class="tok">${x.t}<span class="b">b${x.b}</span></span>`
+  ).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+// ---------- 提交 + 单请求 SSE 流 ----------
+async function submitRequest(promptTokens, maxTokens, slaMs) {
+  let data;
+  try {
+    data = await postJSON("/requests", {
+      prompt_tokens: promptTokens,
+      max_tokens: maxTokens,
+      sla_ms: slaMs,
+    });
+  } catch (e) { logEvent("error", "提交失败: " + e); return; }
+  if (data.error) { logEvent("error", data.error); return; }
+
+  const rid = data.request_id;
+  const card = ensureReqCard(rid);
+  card.sla = slaMs;
+  logEvent("submit", `#${rid} prompt=${promptTokens} max=${maxTokens} sla=${slaMs}ms`);
+
+  const es = new EventSource(data.stream_url);
+  card.es = es;
+
+  es.addEventListener("queued", (e) => {
+    const d = JSON.parse(e.data);
+    setBadge(card, "waiting");
+    card.el.querySelector(".meta").innerHTML =
+      `<span>prompt <b>${d.prompt_tokens}</b></span>` +
+      `<span>目标 <b>${d.max_tokens}</b> tok</span>` +
+      `<span>SLA <b>${d.sla_ms}ms</b></span>`;
+  });
+
+  es.addEventListener("admitted", (e) => {
+    const d = JSON.parse(e.data);
+    setBadge(card, "prefill");
+    if (d.urgent) card.el.classList.add("urgent");
+    logEvent("admitted", `#${rid} 进入批次${d.urgent ? "（紧急插队）" : ""}，持有 ${d.blocks} 块`);
+  });
+
+  es.addEventListener("prefill_done", () => setBadge(card, "decode"));
+
+  es.addEventListener("preempted", (e) => {
+    const d = JSON.parse(e.data);
+    setBadge(card, "waiting");
+    card.el.classList.remove("urgent");
+    logEvent("preempted", `#${rid} 被抢占，归还 ${d.blocks_freed} 块，回到队列`);
+  });
+
+  es.addEventListener("first_token", (e) => {
+    const d = JSON.parse(e.data);
+    card.ttft = d.ttft_ms;
+    card.slaMet = d.sla_met;
+    card.tokens.push({t: d.token, b: d.batch_id});
+    renderTokens(card);
+    const cls = d.sla_met ? "ttft-ok" : "ttft-bad";
+    const meta = card.el.querySelector(".meta");
+    meta.innerHTML += `<span>TTFT <b class="${cls}">${d.ttft_ms}ms</b>` +
+      `（SLA ${d.sla_ms}ms ${d.sla_met ? "✓" : "✗"}，batch #${d.batch_id}）</span>`;
+    if (!d.sla_met) card.el.classList.add("missed");
+    logEvent("first_token",
+      `#${rid} 首 token 延迟 ${d.ttft_ms}ms ` +
+      `${d.sla_met ? "满足" : "违反"} SLA（batch #${d.batch_id}）`);
+  });
+
+  es.addEventListener("token", (e) => {
+    const d = JSON.parse(e.data);
+    card.tokens.push({t: d.token, b: d.batch_id});
+    renderTokens(card);
+  });
+
+  es.addEventListener("finished", (e) => {
+    const d = JSON.parse(e.data);
+    setBadge(card, "finished");
+    card.el.classList.add("done");
+    card.el.classList.remove("urgent");
+    card.el.querySelector(".cancelbtn").disabled = true;
+    card.es.close();
+    const meta = card.el.querySelector(".meta");
+    meta.innerHTML += `<span>完成 <b>${d.generated}</b> tok ·
+      释放 <b>${d.blocks_freed}</b> 块</span>`;
+    logEvent("finished",
+      `#${rid} 完成，生成 ${d.generated} token，释放 ${d.blocks_freed} 块`);
+  });
+
+  es.addEventListener("canceled", (e) => {
+    const d = JSON.parse(e.data);
+    setBadge(card, "canceled");
+    card.el.classList.add("done");
+    card.el.classList.remove("urgent");
+    card.aborted = true;
+    card.el.querySelector(".cancelbtn").disabled = true;
+    card.es.close();
+    card.el.querySelector(".meta").innerHTML +=
+      `<span class="ttft-bad">已取消（${d.reason}）· 仅释放本请求
+       <b>${d.blocks_freed}</b> 块</span>`;
+    logEvent("canceled",
+      `#${rid} 取消：${d.reason}，精确回收 ${d.blocks_freed} 块`);
+  });
+
+  es.addEventListener("rejected", (e) => {
+    const d = JSON.parse(e.data);
+    setBadge(card, "rejected");
+    card.el.classList.add("done", "missed");
+    card.el.querySelector(".cancelbtn").disabled = true;
+    card.es.close();
+    card.el.querySelector(".meta").innerHTML +=
+      `<span class="ttft-bad">SLA 超时被拒绝（未占用任何块）</span>`;
+    logEvent("rejected", `#${rid} 排队超过截止时间，拒绝`);
+  });
+
+  es.addEventListener("reset", () => { es.close(); });
+  es.onerror = () => { /* 网络问题时 EventSource 会自动重连，这里只记录 */ };
+  return rid;
+}
+
+// ---------- 全局事件 SSE ----------
+const eventLogEl = $("eventlog");
+function logEvent(type, detail) {
+  const now = new Date().toLocaleTimeString("zh-CN", {hour12: false}) +
+              "." + String(new Date().getMilliseconds()).padStart(3, "0");
+  const line = document.createElement("div");
+  line.className = "ev";
+  line.innerHTML = `<span class="t">${now}</span>` +
+    `<span class="ty ty-${type}">${type}</span><span class="d"></span>`;
+  line.querySelector(".d").textContent = detail;
+  eventLogEl.appendChild(line);
+  while (eventLogEl.children.length > 200) eventLogEl.firstChild.remove();
+  eventLogEl.scrollTop = eventLogEl.scrollHeight;
+}
+
+new EventSource("/events").addEventListener("batch", (e) => {
+  const d = JSON.parse(e.data);
+  logEvent("batch",
+    `#${d.batch_id} 大小=${d.size} 计算=${d.compute_ms}ms ` +
+    `prefill{${d.prefill_ids.join(",") || "-"}} ` +
+    `decode{${d.decode_ids.join(",") || "-"}}`);
+});
+
+// ---------- 轮询 /state 渲染调度器状态 ----------
+let lastBatchCount = 0;
+async function pollState() {
+  let s;
+  try { s = await (await fetch("/state")).json(); }
+  catch { return; }
+
+  // 指标
+  $("stTotal").textContent = s.stats.requests_total;
+  $("stDone").textContent = s.stats.completed;
+  $("stCancel").textContent = s.stats.canceled;
+  $("stMiss").textContent = s.stats.deadline_misses;
+  $("stBatch").textContent = s.stats.batches;
+  $("stPreempt").textContent = s.stats.preemptions;
+  $("stWait").textContent = s.waiting.length;
+  $("stRun").textContent = s.running.length;
+
+  // 资源池
+  const used = s.pool.used_blocks, free = s.pool.free_blocks, total = s.pool.total_blocks;
+  $("usedBlocks").textContent = used;
+  $("freeBlocks").textContent = free;
+  $("totalBlocks").textContent = total;
+  $("blockSize").textContent = s.pool.block_size;
+  $("poolUsed").style.width = (total ? used / total * 100 : 0) + "%";
+  $("poolFree").style.width = (total ? free / total * 100 : 0) + "%";
+
+  // block 网格（颜色 = 属主请求）
+  const grid = $("blockGrid");
+  if (grid.children.length !== total) {
+    grid.innerHTML = "";
+    for (let i = 0; i < total; i++) {
+      const d = document.createElement("div");
+      d.className = "blk";
+      grid.appendChild(d);
+    }
+  }
+  const ownerOf = new Map();
+  for (const [ridStr, idxs] of Object.entries(s.pool.allocations)) {
+    const rid = Number(ridStr);
+    for (const idx of idxs) ownerOf.set(idx, rid);
+  }
+  [...grid.children].forEach((blk, idx) => {
+    const rid = ownerOf.get(idx);
+    if (rid) { blk.style.background = colorOf(rid); blk.title = `block ${idx} → 请求 #${rid}`; }
+    else { blk.style.background = ""; blk.title = `block ${idx} 空闲`; }
+  });
+  const owners = [...new Set(ownerOf.values())].sort((a, b) => a - b);
+  $("blockLegend").innerHTML = owners.map((rid) =>
+    `<span><i style="background:${colorOf(rid)}"></i>#${rid}</span>`).join("") ||
+    `<span>全部空闲</span>`;
+
+  // 等待队列
+  const wl = $("waitingList");
+  if (!s.waiting.length) wl.innerHTML = `<div class="empty">（空）</div>`;
+  else wl.innerHTML = "";
+  for (const r of s.waiting) {
+    const div = document.createElement("div");
+    div.className = "req" + (r.urgent ? " urgent pulse" : "");
+    div.innerHTML = `<div class="reqhead">
+        <span class="rid" style="color:${colorOf(r.id)}">#${r.id}</span>
+        <span class="badge waiting">${r.urgent ? "urgent" : "waiting"}</span>
+      </div>
+      <div class="meta">
+        <span>prompt <b>${r.prompt_tokens}</b></span>
+        <span>剩 <b>${r.remaining_ms}ms</b></span>
+        <span>需 <b>${Math.ceil(r.prompt_tokens / s.pool.block_size)}</b> 块</span>
+      </div>
+      <div class="deadline-bar"><div class="deadline-fill"
+        style="width:${Math.max(0, Math.min(100, r.remaining_ms / r.sla_ms * 100))}%;
+        background:${r.urgent ? "var(--amber)" : "var(--green)"}"></div></div>`;
+    wl.appendChild(div);
+  }
+
+  // 运行中请求卡片的 meta / 截止条更新
+  for (const r of s.running) {
+    const card = requests.get(r.id);
+    if (!card) continue;
+    card.el.querySelector(".badge").className = "badge " + r.phase;
+    card.el.querySelector(".badge").textContent =
+      r.phase + (r.urgent ? " · urgent" : "");
+    card.el.classList.toggle("urgent", r.urgent);
+    const fill = card.el.querySelector(".deadline-fill");
+    if (fill) {
+      fill.style.width = Math.max(0, Math.min(100,
+        r.remaining_ms / r.sla_ms * 100)) + "%";
+      fill.style.background = r.urgent ? "var(--amber)" :
+        (r.deadline_missed ? "var(--red)" : "var(--green)");
+    }
+    // 补充实时持有块 / 进度信息
+    const meta = card.el.querySelector(".meta");
+    if (!meta.dataset.live || meta.dataset.live !== r.id + ":" + r.generated) {
+      const live = `<span class="live">持有 <b>${r.blocks_held}</b> 块 · 已生成
+        <b>${r.generated}/${r.max_tokens}</b> · 参与 <b>${r.batch_count}</b> 批</span>`;
+      const old = meta.querySelector(".live");
+      if (old) old.remove();
+      meta.insertAdjacentHTML("beforeend", live);
+      meta.dataset.live = r.id + ":" + r.generated;
+    }
+  }
+
+  // 批次历史
+  const bh = $("batchHistory");
+  if (s.recent_batches.length) {
+    bh.innerHTML = "";
+    for (const b of s.recent_batches) {
+      const row = document.createElement("div");
+      row.className = "batch";
+      const chips = [
+        ...b.prefill_ids.map((id) =>
+          `<span class="chip pf" style="border:1px solid ${colorOf(id)}">#${id} PF</span>`),
+        ...b.decode_ids.map((id) =>
+          `<span class="chip dc" style="border:1px solid ${colorOf(id)}">#${id} DC</span>`),
+      ].join("");
+      row.innerHTML = `<span class="bid">#${b.batch_id}</span>
+        <span class="ms">${b.compute_ms}ms</span>
+        <span>n=${b.size}</span><span class="chips">${chips}</span>`;
+      bh.appendChild(row);
+    }
+  }
+}
+setInterval(pollState, 150);
+pollState();
+
+// ---------- 控件 ----------
+$("submitBtn").addEventListener("click", () => {
+  submitRequest(
+    parseInt($("promptTokens").value, 10) || 64,
+    parseInt($("maxTokens").value, 10) || 10,
+    parseFloat($("slaMs").value) || 600,
+  );
+});
+
+$("burstBtn").addEventListener("click", async () => {
+  const p = parseInt($("promptTokens").value, 10) || 64;
+  const m = parseInt($("maxTokens").value, 10) || 10;
+  const sla = parseFloat($("slaMs").value) || 600;
+  for (let i = 0; i < 5; i++) {
+    await submitRequest(p + (i % 3) * 40, m, sla + i * 80);
+  }
+});
+
+$("presetLong").addEventListener("click", () => { $("promptTokens").value = 300; });
+$("presetUrgent").addEventListener("click", () => { $("slaMs").value = 150; });
+
+$("resetBtn").addEventListener("click", async () => {
+  await postJSON("/reset", {});
+  for (const [, card] of requests) { try { card.es && card.es.close(); } catch {} }
+  requests.clear();
+  $("reqList").innerHTML = `<div class="empty">还没有请求</div>`;
+  eventLogEl.innerHTML = "";
+  logEvent("reset", "调度器已重置，全部 block 归还");
+});
+
+// ---------- 压测场景 ----------
+let demoTimer = null;
+$("demoBtn").addEventListener("click", async () => {
+  $("demoBtn").disabled = true;
+  $("stopDemoBtn").disabled = false;
+  logEvent("demo", "压测场景开始：先占满资源池，再注入紧急短请求");
+  // 1) 4 个长请求制造资源压力（300 prompt → 38 块/个，池 40 块，很快占满）
+  for (let i = 0; i < 4; i++) {
+    await submitRequest(260 + i * 20, 14, 4000);
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  // 2) 周期性注入：普通长请求 + 一个短 SLA 紧急短请求
+  let round = 0;
+  demoTimer = setInterval(async () => {
+    round += 1;
+    await submitRequest(120 + round * 15, 8, 3000);
+    await new Promise((r) => setTimeout(r, 250));
+    logEvent("demo", `第 ${round} 轮：注入紧急短请求（SLA 150ms）`);
+    await submitRequest(24, 6, 150);
+  }, 2600);
+});
+$("stopDemoBtn").addEventListener("click", () => {
+  if (demoTimer) clearInterval(demoTimer);
+  demoTimer = null;
+  $("demoBtn").disabled = false;
+  $("stopDemoBtn").disabled = true;
+  logEvent("demo", "压测场景停止");
+});
+</script>
+</body>
+</html>
